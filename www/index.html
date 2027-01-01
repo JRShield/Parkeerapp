@@ -96,3 +96,211 @@
       align-items: center;
       justify-content: center;
       font-weight: 800;
+      font-size: 13px;
+      color: #fff;
+      border: 2.5px solid #fff;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+    }
+    .leaflet-popup-content-wrapper {
+      background: #1e293b;
+      color: #f8fafc;
+      border-radius: 14px;
+    }
+    .leaflet-popup-tip { background: #1e293b; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="top-bar">
+    <input id="searchInput" class="search-box" type="search" placeholder="Zoek stad of gemeente (bijv. Haarlem, Alkmaar)..." />
+    <button id="searchBtn" class="btn">Zoek</button>
+  </div>
+
+  <div id="map"></div>
+
+  <div class="status-bar">
+    <span id="statusDot" class="dot loading"></span>
+    <span id="statusText">RDW Open Data laden...</span>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <script>
+    const RDW_INDEX_URL = "https://npropendata.rdw.nl/parkingdata/v2/";
+    const HAARLEM_BACKUP_URL = "https://data.haarlem.nl/geoserver/ogc/features/v1/collections/gemeentehaarlem%3Abezetting_parkeergarages/items?f=application%2Fjson&limit=50";
+
+    // Initialiseer kaart op Nederland (zonder API-key via Esri Dark Gray Canvas)
+    const map = L.map("map", { zoomControl: false }).setView([52.1326, 5.2913], 8);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "&copy; Esri",
+      maxZoom: 16
+    }).addTo(map);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 16
+    }).addTo(map);
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+
+    const markers = L.markerClusterGroup({
+      showCoverageOnHover: false,
+      maxClusterRadius: 55,
+      disableClusteringAtZoom: 14
+    });
+    map.addLayer(markers);
+
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    let allGarages = [];
+
+    function setStatus(text, isLoading = false) {
+      statusText.textContent = text;
+      statusDot.classList.toggle("loading", isLoading);
+    }
+
+    function getPinColor(vacant, capacity) {
+      if (vacant == null || !capacity) return "#38bdf8";
+      const ratio = vacant / capacity;
+      if (ratio > 0.25) return "#22c55e";
+      if (ratio > 0.08) return "#f59e0b";
+      return "#ef4444";
+    }
+
+    function addGarageMarker(g) {
+      const color = getPinColor(g.vacant, g.capacity);
+      const icon = L.divIcon({
+        className: "",
+        html: `<div class="garage-pin" style="background:${color}">P</div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15]
+      });
+
+      const availabilityText = (g.vacant != null && g.capacity)
+        ? `<strong>${g.vacant}</strong> / ${g.capacity} plekken vrij`
+        : "Klik voor live status";
+
+      const marker = L.marker([g.lat, g.lon], { icon });
+      marker.bindPopup(`
+        <div style="min-width:190px">
+          <div style="font-weight:700;font-size:15px;margin-bottom:4px;">${g.name}</div>
+          <div style="color:#cbd5e1;font-size:13px;">${availabilityText}</div>
+          <span class="badge" style="background:${color};color:#0f172a;">Bron: ${g.source}</span>
+        </div>
+      `);
+
+      if (g.dynamicUrl) {
+        marker.on("click", async () => {
+          try {
+            const res = await fetch(g.dynamicUrl);
+            const dyn = await res.json();
+            const status = dyn?.parkingFacilityDynamicInformation?.facilityActualStatus;
+            const vacant = status?.vacantSpaces;
+            const cap = status?.parkingCapacity;
+            if (vacant != null && cap) {
+              g.vacant = vacant;
+              g.capacity = cap;
+              const newColor = getPinColor(vacant, cap);
+              marker.setPopupContent(`
+                <div style="min-width:190px">
+                  <div style="font-weight:700;font-size:15px;margin-bottom:4px;">${g.name}</div>
+                  <div style="color:#cbd5e1;font-size:13px;"><strong>${vacant}</strong> / ${cap} plekken vrij</div>
+                  <span class="badge" style="background:${newColor};color:#0f172a;">Live (RDW)</span>
+                </div>
+              `);
+            }
+          } catch (err) {
+            console.warn("Kon dynamische data niet laden:", err);
+          }
+        });
+      }
+
+      markers.addLayer(marker);
+    }
+
+    async function loadRDW() {
+      const res = await fetch(RDW_INDEX_URL);
+      const data = await res.json();
+      const facilities = data.ParkingFacilities || [];
+
+      facilities.forEach(f => {
+        const loc = f.locationForDisplay;
+        if (!loc || !loc.latitude || !loc.longitude) return;
+        allGarages.push({
+          name: f.name || "Parkeergarage",
+          lat: loc.latitude,
+          lon: loc.longitude,
+          dynamicUrl: f.dynamicDataUrl || null,
+          source: "RDW"
+        });
+      });
+    }
+
+    async function loadHaarlemBackup() {
+      const res = await fetch(HAARLEM_BACKUP_URL);
+      const geo = await res.json();
+      (geo.features || []).forEach(feat => {
+        const p = feat.properties || {};
+        const coords = feat.geometry?.coordinates;
+        if (!coords) return;
+        allGarages.push({
+          name: p.naam || p.name || "Garage Haarlem",
+          lat: coords[1],
+          lon: coords[0],
+          vacant: p.vrij ?? null,
+          capacity: p.capaciteit ?? null,
+          source: "Gemeente Haarlem"
+        });
+      });
+    }
+
+    async function init() {
+      try {
+        await loadRDW();
+        allGarages.forEach(addGarageMarker);
+        setStatus(`${allGarages.length} garages geladen (RDW)`);
+      } catch (e) {
+        setStatus("RDW onbereikbaar, back-up laden...", true);
+        try {
+          await loadHaarlemBackup();
+          allGarages.forEach(addGarageMarker);
+          setStatus(`${allGarages.length} garages geladen (Gemeente back-up)`);
+        } catch (err) {
+          setStatus("Geen API bereikbaar");
+        }
+      }
+    }
+
+    async function searchCity() {
+      const q = document.getElementById("searchInput").value.trim();
+      if (!q) return;
+      setStatus(`Zoeken naar "${q}"...`, true);
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=nl&limit=1&q=${encodeURIComponent(q)}`);
+        const results = await res.json();
+        if (results.length > 0) {
+          map.flyTo([parseFloat(results[0].lat), parseFloat(results[0].lon)], 14);
+          setStatus(`${results[0].display_name.split(",")[0]} – ingezoomd`);
+        } else {
+          setStatus(`Plaats "${q}" niet gevonden`);
+        }
+      } catch (err) {
+        setStatus("Zoekfout opgetreden");
+      }
+    }
+
+    document.getElementById("searchBtn").addEventListener("click", searchCity);
+    document.getElementById("searchInput").addEventListener("keydown", e => {
+      if (e.key === "Enter") searchCity();
+    });
+
+    init();
+  </script>
+</body>
+</html>
