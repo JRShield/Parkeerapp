@@ -1,0 +1,10 @@
+{
+  "appId": "nl.parkeernl.app",
+  "appName": "ParkeerNL",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
