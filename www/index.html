@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0F172A" />
-  <title>ParkeerNL – Live Bezetting</title>
+  <title>ParkeerNL – Live Bezetting & Tarieven</title>
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
@@ -150,6 +150,7 @@
       border: 2.5px solid #fff;
       box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
     }
+
     .leaflet-popup-content-wrapper { background: #1e293b; color: #f8fafc; border-radius: 14px; }
     .leaflet-popup-tip { background: #1e293b; }
     .leaflet-popup-content { margin: 12px 14px; }
@@ -157,6 +158,42 @@
     .pop-line { color: #cbd5e1; font-size: 13px; margin-top: 3px; }
     .pop-muted { color: #94a3b8; font-size: 11px; margin-top: 4px; }
     .pop-link { color: #38bdf8; text-decoration: underline; }
+
+    .tariff-box {
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 10px;
+      max-height: 175px;
+      overflow-y: auto;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .tariff-header {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 5px;
+    }
+    .tariff-block {
+      padding: 5px 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .tariff-block:first-of-type { border-top: none; padding-top: 0; }
+    .tariff-name { font-weight: 700; color: #f8fafc; font-size: 12px; }
+    .tariff-when { color: #94a3b8; font-size: 11px; margin-top: 1px; }
+    .tariff-part { color: #e2e8f0; font-size: 12px; margin-top: 2px; }
+    .tariff-est {
+      margin-top: 3px;
+      color: #86efac;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .tariff-note { color: #94a3b8; font-size: 11px; }
+
     .badge {
       display: inline-block;
       padding: 2px 8px;
@@ -204,6 +241,10 @@
       haarlem: "https://data.haarlem.nl/geoserver/ogc/features/v1/collections/gemeentehaarlem%3Abezetting_parkeergarages/items?f=application%2Fjson&crs=http%3A%2F%2Fwww.opengis.net%2Fdef%2Fcrs%2FOGC%2F1.3%2FCRS84&limit=100",
       rdwGeoGarages: "https://opendata.rdw.nl/resource/t5pc-eb34.json?$limit=5000",
       rdwAreas: "https://opendata.rdw.nl/resource/mz4f-59fw.json?$select=areamanagerid,areaid,uuid,areaname,usageid&$where=uuid%20IS%20NOT%20NULL&$limit=50000",
+      rdwAreaReg: "https://opendata.rdw.nl/resource/qtex-qwd8.json",
+      rdwTimeFrame: "https://opendata.rdw.nl/resource/ixf8-gtwq.json",
+      rdwFarePart: "https://opendata.rdw.nl/resource/534e-5vdg.json",
+      rdwFareCalc: "https://opendata.rdw.nl/resource/nfzq-8g7y.json",
       rdwSpdpIndex: "https://npropendata.rdw.nl/parkingdata/v2/",
       rdwDynamicBase: "https://npropendata.rdw.nl/parkingdata/v2/dynamic/",
       rdwStaticBase: "https://npropendata.rdw.nl/parkingdata/v2/static/",
@@ -214,6 +255,7 @@
     const DYNAMIC_CACHE_MS = 60 * 1000;
     const FETCH_TIMEOUT_MS = 12000;
     const MAX_CONCURRENT_DYNAMIC = 4;
+    const eurFmt = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" });
 
     const map = L.map("map", { zoomControl: false }).setView([52.23, 5.1], 8);
     L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
@@ -239,6 +281,7 @@
 
     const allGarages = [];
     const uuidByAreaKey = new Map();
+    const uuidByName = new Map();
     const indexByUuid = new Map();
     const diag = {
       haarlem: "laden...",
@@ -262,6 +305,10 @@
         .replace(/'/g, "&#39;");
     }
 
+    function escSoql(value) {
+      return String(value ?? "").replace(/'/g, "''");
+    }
+
     function safeHttpUrl(url) {
       if (typeof url !== "string") return null;
       const trimmed = url.trim();
@@ -273,6 +320,81 @@
       if (typeof v === "string" && v.trim() === "") return null;
       const n = Number(v);
       return Number.isFinite(n) ? n : null;
+    }
+
+    function formatEur(val) {
+      return eurFmt.format(val);
+    }
+
+    function normalizeAreaKey(managerId, areaId) {
+      if (managerId === null || managerId === undefined || !areaId) return null;
+      const m = String(managerId).replace(/[^\dA-Za-z]/g, "").trim();
+      const a = String(areaId).trim().toUpperCase();
+      return (m && a) ? `${m}_${a}` : null;
+    }
+
+    function normalizeName(str) {
+      return String(str || "")
+        .toLowerCase()
+        .replace(/\(.*?\)/g, "")
+        .replace(/\b(parkeergarage|garage|parking|q-park|p\+r)\b/g, "")
+        .replace(/[^a-z0-9]/g, "");
+    }
+
+    function parseRdwDateToYmd(val) {
+      if (val === null || val === undefined || val === "") return null;
+      const s = String(val).trim();
+      let m = s.match(/^(\d{4})(\d{2})(\d{2})/);
+      if (m) return Number(m[1] + m[2] + m[3]);
+      m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return Number(m[1] + m[2] + m[3]);
+      return null;
+    }
+
+    function getTodayYmd() {
+      return Number(new Date().toISOString().slice(0, 10).replace(/-/g, ""));
+    }
+
+    function isActivePeriod(startVal, endVal, todayYmd) {
+      const s = parseRdwDateToYmd(startVal);
+      const e = parseRdwDateToYmd(endVal);
+      if (s !== null && s > todayYmd) return false;
+      if (e !== null && e < todayYmd) return false;
+      return true;
+    }
+
+    function formatHhMm(val) {
+      const n = toNum(val);
+      if (n === null) return "";
+      const s = String(Math.floor(n)).padStart(4, "0");
+      return `${s.slice(0, 2)}:${s.slice(2, 4)}`;
+    }
+
+    function formatDaysShort(dayNames) {
+      const order = ["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"];
+      const abbr = ["ma", "di", "wo", "do", "vr", "za", "zo"];
+      const clean = [...new Set(dayNames.map(d => String(d || "").trim().toLowerCase()).filter(Boolean))];
+      if (clean.length === 0) return "";
+      const idxs = clean.map(d => order.indexOf(d)).filter(i => i >= 0).sort((a, b) => a - b);
+      const others = clean.filter(d => order.indexOf(d) < 0);
+
+      const parts = [];
+      let i = 0;
+      while (i < idxs.length) {
+        let j = i;
+        while (j + 1 < idxs.length && idxs[j + 1] === idxs[j] + 1) j++;
+        if (j - i >= 2) parts.push(`${abbr[idxs[i]]}–${abbr[idxs[j]]}`);
+        else if (j === i + 1) parts.push(`${abbr[idxs[i]]}, ${abbr[idxs[j]]}`);
+        else parts.push(abbr[idxs[i]]);
+        i = j + 1;
+      }
+      return [...parts, ...others].join(", ");
+    }
+
+    function formatDuration(mins) {
+      if (mins === 1440) return "24 u";
+      if (mins >= 60 && mins % 60 === 0) return `${mins / 60} u`;
+      return `${mins} min`;
     }
 
     function setStatus(text, state = "ok") {
@@ -332,7 +454,6 @@
       }
     }
 
-    // Exacte Nederlandse Rijksdriehoek (EPSG:28992) -> WGS84 conversie
     function isRD(x, y) {
       return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 300000 && y >= 300000 && y <= 625000;
     }
@@ -382,9 +503,7 @@
 
     function parseGeoJsonCoords(geometry) {
       if (!geometry || !geometry.coordinates) return null;
-      if (geometry.type === "Point") {
-        return normalizeXY(geometry.coordinates[0], geometry.coordinates[1]);
-      }
+      if (geometry.type === "Point") return normalizeXY(geometry.coordinates[0], geometry.coordinates[1]);
       let ring = null;
       if (geometry.type === "Polygon") ring = geometry.coordinates[0];
       if (geometry.type === "MultiPolygon") ring = geometry.coordinates[0]?.[0];
@@ -444,6 +563,288 @@
       return null;
     }
 
+    function findAddressInStatic(obj) {
+      const skipKeys = new Set([
+        "operator", "contactpersons", "contactperson", "administrativeaddresses",
+        "postaladdress", "billingaddress", "owner", "authority", "areamanager",
+        "sellingpoint", "paymentoffice"
+      ]);
+      const preferredContainers = [
+        "accesspointaddress", "locationaddress", "visitingaddress", "address", "accesspoints"
+      ];
+
+      function extractAddressObj(node) {
+        if (!node || typeof node !== "object" || Array.isArray(node)) return null;
+        const street = node.streetName ?? node.street ?? null;
+        const house = node.houseNumber ?? node.buildingNumber ?? null;
+        const city = node.city ?? node.place ?? null;
+        if (typeof street === "string" && typeof city === "string" && street.trim() && city.trim()) {
+          return [street.trim(), house ? String(house).trim() : "", city.trim()].filter(Boolean).join(" ");
+        }
+        return null;
+      }
+
+      function walk(node, inPreferred, depth) {
+        if (!node || typeof node !== "object" || depth > 8) return null;
+        if (inPreferred) {
+          const found = extractAddressObj(node);
+          if (found) return found;
+        }
+        for (const key of Object.keys(node)) {
+          const lk = key.toLowerCase();
+          if (skipKeys.has(lk)) continue;
+          const val = node[key];
+          if (!val || typeof val !== "object") continue;
+          const nextPreferred = inPreferred || preferredContainers.includes(lk);
+          const res = walk(val, nextPreferred, depth + 1);
+          if (res) return res;
+        }
+        return null;
+      }
+
+      return walk(obj, false, 0);
+    }
+
+    function findTariffInStatic(obj, facilityName) {
+      const cleanName = String(facilityName || "").trim().toLowerCase();
+
+      function walk(node, inTariffBranch, depth) {
+        if (!node || typeof node !== "object" || depth > 9) return null;
+        for (const key of Object.keys(node)) {
+          const lk = key.toLowerCase();
+          const val = node[key];
+
+          if (typeof val === "string") {
+            const isTariffKey =
+              lk === "tariffdescription" ||
+              (inTariffBranch && (lk === "description" || lk === "tariffname" || lk === "label"));
+            if (isTariffKey) {
+              const text = val.trim();
+              if (text && text.length < 140 && text.toLowerCase() !== cleanName) {
+                return text;
+              }
+            }
+            continue;
+          }
+
+          if (val && typeof val === "object") {
+            const nextInTariff = inTariffBranch || lk.includes("tariff");
+            const res = walk(val, nextInTariff, depth + 1);
+            if (res) return res;
+          }
+        }
+        return null;
+      }
+
+      return walk(obj, false, 0);
+    }
+
+    function cityMatchesGarageName(address, garageName) {
+      const m = String(garageName || "").match(/\(([^)]+)\)/);
+      if (!m) return true;
+      const expected = m[1].trim().toLowerCase();
+      const nonCities = new Set([
+        "p+r", "p1", "noord", "zuid", "oost", "west", "centrum",
+        "overdekt", "buiten", "ingang", "uitgang", "auto", "fiets", "tijdelijk"
+      ]);
+      if (expected.length < 3 || /[\d+]/.test(expected) || nonCities.has(expected)) return true;
+      return String(address || "").toLowerCase().includes(expected);
+    }
+
+    // Bereken geschatte kosten voor targetMinutes op basis van actieve TARIEFDEEL-rijen
+    function estimateCostFromParts(parts, targetMinutes) {
+      if (!Array.isArray(parts) || parts.length === 0) return null;
+      const sorted = [...parts].sort((a, b) => a.start - b.start);
+      let cost = 0;
+      let covered = 0;
+      for (const p of sorted) {
+        if (targetMinutes <= p.start) break;
+        const upper = (p.end !== null && p.end > p.start) ? p.end : Infinity;
+        if (upper <= p.start) continue;
+        const minsInPart = Math.min(targetMinutes, upper) - Math.max(p.start, 0);
+        if (minsInPart <= 0) continue;
+        if (p.step > 0) {
+          cost += Math.ceil(minsInPart / p.step) * p.amount;
+        } else {
+          cost += p.amount;
+        }
+        covered = Math.max(covered, Math.min(targetMinutes, upper));
+      }
+      return covered > 0 ? cost : null;
+    }
+
+    function formatFarePartLine(p) {
+      const rangePrefix = (p.start > 0 || (p.end !== null && p.end > 0))
+        ? `${formatDuration(p.start)}–${(p.end !== null && p.end > p.start) ? formatDuration(p.end) : "verder"}: `
+        : "";
+
+      if (p.amount === 0) {
+        return `${rangePrefix}Gratis`;
+      }
+      if (p.step > 0) {
+        const perHour = (p.step < 60 && p.step > 0)
+          ? ` (~${formatEur((p.amount / p.step) * 60)}/u)`
+          : "";
+        return `${rangePrefix}${formatEur(p.amount)} / ${formatDuration(p.step)}${perHour}`;
+      }
+      return `${rangePrefix}${formatEur(p.amount)} vast`;
+    }
+
+    async function fetchRdwTariffs(g) {
+      if (g.tariffState === "loaded" || g.tariffState === "loading") return;
+      if (g.areaManagerId === null || g.areaManagerId === undefined || !g.areaId) {
+        g.tariffState = "none";
+        refreshMarker(g);
+        return;
+      }
+
+      g.tariffState = "loading";
+      refreshMarker(g);
+
+      try {
+        const todayYmd = getTodayYmd();
+        const mgr = String(g.areaManagerId).trim();
+
+        // 1. Actieve regeling(en) voor dit gebied ophalen
+        const regWhere = `areamanagerid=${mgr} AND areaid='${escSoql(g.areaId)}'`;
+        const regRows = await fetchJsonWithTimeout(
+          `${URLS.rdwAreaReg}?$where=${encodeURIComponent(regWhere)}&$limit=50`,
+          9000
+        );
+        const activeRegIds = [...new Set(
+          (Array.isArray(regRows) ? regRows : [])
+            .filter(r => isActivePeriod(r.startdatearearegulation, r.enddatearearegulation, todayYmd))
+            .map(r => r.regulationid)
+            .filter(Boolean)
+        )];
+
+        if (activeRegIds.length === 0) {
+          g.tariffState = "none";
+          refreshMarker(g);
+          return;
+        }
+
+        // 2. Actieve tijdvakken ophalen
+        const regIn = activeRegIds.map(id => `'${escSoql(id)}'`).join(",");
+        const tfWhere = `areamanagerid=${mgr} AND regulationid IN (${regIn})`;
+        const tfRows = await fetchJsonWithTimeout(
+          `${URLS.rdwTimeFrame}?$where=${encodeURIComponent(tfWhere)}&$limit=500`,
+          9000
+        );
+        const activeTfs = (Array.isArray(tfRows) ? tfRows : [])
+          .filter(t => isActivePeriod(t.startdatetimeframe, t.enddatetimeframe, todayYmd))
+          .filter(t => String(t.claimrightpossible || "J").toUpperCase() !== "N");
+
+        const tfByCode = new Map();
+        const freeSlots = [];
+        for (const t of activeTfs) {
+          const code = t.farecalculationcode ? String(t.farecalculationcode).trim() : "";
+          const timeRange = (t.starttimetimeframe !== undefined && t.endtimetimeframe !== undefined)
+            ? `${formatHhMm(t.starttimetimeframe)}–${formatHhMm(t.endtimetimeframe)}`
+            : "";
+          if (!code) {
+            if (timeRange || t.daytimeframe) freeSlots.push({ day: t.daytimeframe, timeRange });
+            continue;
+          }
+          if (!tfByCode.has(code)) tfByCode.set(code, new Map());
+          const slotMap = tfByCode.get(code);
+          if (!slotMap.has(timeRange)) slotMap.set(timeRange, []);
+          if (t.daytimeframe) slotMap.get(timeRange).push(t.daytimeframe);
+        }
+
+        const fareCodes = [...tfByCode.keys()];
+        if (fareCodes.length === 0) {
+          g.tariffBlocks = [];
+          g.freeNote = freeSlots.length > 0 ? "Geen tariefcode (mogelijk gratis/vergunning)" : null;
+          g.tariffState = freeSlots.length > 0 ? "loaded" : "none";
+          refreshMarker(g);
+          return;
+        }
+
+        // 3. Tariefdelen + omschrijvingen parallel ophalen
+        const codeIn = fareCodes.map(c => `'${escSoql(c)}'`).join(",");
+        const fareWhere = `areamanagerid=${mgr} AND farecalculationcode IN (${codeIn})`;
+        const [partsRes, calcRes] = await Promise.allSettled([
+          fetchJsonWithTimeout(`${URLS.rdwFarePart}?$where=${encodeURIComponent(fareWhere)}&$limit=500`, 9000),
+          fetchJsonWithTimeout(`${URLS.rdwFareCalc}?$where=${encodeURIComponent(fareWhere)}&$limit=100`, 9000)
+        ]);
+
+        const rawParts = partsRes.status === "fulfilled" && Array.isArray(partsRes.value) ? partsRes.value : [];
+        const rawCalcs = calcRes.status === "fulfilled" && Array.isArray(calcRes.value) ? calcRes.value : [];
+
+        const calcByCode = new Map();
+        for (const c of rawCalcs) {
+          if (!isActivePeriod(c.startdatefare, c.enddatefare, todayYmd)) continue;
+          const code = String(c.farecalculationcode || "").trim();
+          const prev = calcByCode.get(code);
+          const sDate = parseRdwDateToYmd(c.startdatefare) || 0;
+          if (!prev || sDate >= prev.sDate) {
+            calcByCode.set(code, {
+              desc: c.farecalculationdesc || c.periodnametariff || code,
+              vat: toNum(c.vatpercentage),
+              sDate
+            });
+          }
+        }
+
+        const partsByCode = new Map();
+        for (const p of rawParts) {
+          if (!isActivePeriod(p.startdatefarepart, p.enddatefarepart, todayYmd)) continue;
+          const code = String(p.farecalculationcode || "").trim();
+          const start = toNum(p.startdurationfarepart) ?? 0;
+          const end = toNum(p.enddurationfarepart);
+          const amount = toNum(p.amountfarepart) ?? 0;
+          const step = toNum(p.stepsizefarepart) ?? 0;
+          const sDate = parseRdwDateToYmd(p.startdatefarepart) || 0;
+          if (!partsByCode.has(code)) partsByCode.set(code, new Map());
+          const dedupKey = `${start}_${end ?? "inf"}`;
+          const prev = partsByCode.get(code).get(dedupKey);
+          if (!prev || sDate >= prev.sDate) {
+            partsByCode.get(code).set(dedupKey, { start, end, amount, step, sDate });
+          }
+        }
+
+        const blocks = [];
+        for (const code of fareCodes) {
+          const calc = calcByCode.get(code);
+          const slotMap = tfByCode.get(code);
+          const whenLines = [];
+          for (const [timeRange, days] of slotMap.entries()) {
+            const dStr = formatDaysShort(days);
+            whenLines.push([dStr, timeRange].filter(Boolean).join(" "));
+          }
+          const parts = partsByCode.has(code)
+            ? [...partsByCode.get(code).values()].sort((a, b) => a.start - b.start)
+            : [];
+          if (parts.length === 0 && !calc) continue;
+
+          const hasShortStep = parts.some(p => p.step > 0 && p.step <= 120);
+          const est = hasShortStep
+            ? {
+                h1: estimateCostFromParts(parts, 60),
+                h2: estimateCostFromParts(parts, 120)
+              }
+            : null;
+
+          blocks.push({
+            title: calc?.desc || code,
+            vat: calc?.vat ?? null,
+            when: whenLines.slice(0, 3).join(" · "),
+            parts,
+            est
+          });
+        }
+
+        g.tariffBlocks = blocks;
+        g.tariffState = blocks.length > 0 ? "loaded" : "none";
+      } catch (e) {
+        g.tariffState = "error";
+        g.tariffError = e.name === "AbortError" ? "timeout" : (e.message || "fout");
+      }
+
+      refreshMarker(g);
+    }
+
     function findGarageMatch(lat, lon) {
       for (const g of allGarages) {
         if (Math.abs(g.lat - lat) < 0.0007 && Math.abs(g.lon - lon) < 0.0011) {
@@ -484,13 +885,69 @@
       if (raw === null || raw === undefined) return null;
       let d = null;
       const num = toNum(raw);
-      if (num !== null) {
-        d = new Date(num < 1e11 ? num * 1000 : num);
-      } else if (typeof raw === "string") {
-        d = new Date(raw);
-      }
+      if (num !== null) d = new Date(num < 1e11 ? num * 1000 : num);
+      else if (typeof raw === "string") d = new Date(raw);
       if (!d || Number.isNaN(d.getTime())) return null;
       return d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function renderTariffSection(g) {
+      if (g.tariffState === "loading") {
+        return `<div class="tariff-box"><div class="tariff-header">Tarieven</div><div class="tariff-note">Tarieven ophalen bij RDW...</div></div>`;
+      }
+
+      if (g.tariffBlocks && g.tariffBlocks.length > 0) {
+        const blocksHtml = g.tariffBlocks.map(b => {
+          const partLines = b.parts.map(p => `<div class="tariff-part">${escapeHtml(formatFarePartLine(p))}</div>`).join("");
+          const estParts = [];
+          if (b.est?.h1 !== null && b.est?.h1 !== undefined) estParts.push(`1 u: ${formatEur(b.est.h1)}`);
+          if (b.est?.h2 !== null && b.est?.h2 !== undefined) estParts.push(`2 u: ${formatEur(b.est.h2)}`);
+          const estHtml = estParts.length > 0
+            ? `<div class="tariff-est">Indicatie: ${escapeHtml(estParts.join(" · "))}</div>`
+            : "";
+          return `
+            <div class="tariff-block">
+              <div class="tariff-name">${escapeHtml(b.title)}</div>
+              ${b.when ? `<div class="tariff-when">${escapeHtml(b.when)}</div>` : ""}
+              ${partLines}
+              ${estHtml}
+            </div>
+          `;
+        }).join("");
+        return `
+          <div class="tariff-box">
+            <div class="tariff-header">Tarieven (RDW, incl. btw)</div>
+            ${blocksHtml}
+          </div>
+        `;
+      }
+
+      if (g.tariffSummary) {
+        return `
+          <div class="tariff-box">
+            <div class="tariff-header">Tariefinfo</div>
+            <div class="tariff-part">${escapeHtml(g.tariffSummary)}</div>
+          </div>
+        `;
+      }
+
+      if (g.freeNote) {
+        return `<div class="tariff-box"><div class="tariff-header">Tarieven</div><div class="tariff-note">${escapeHtml(g.freeNote)}</div></div>`;
+      }
+
+      if (g.tariffState === "error") {
+        return `<div class="tariff-box"><div class="tariff-header">Tarieven</div><div class="tariff-note">Kon tarieven niet laden (${escapeHtml(g.tariffError || "fout")})</div></div>`;
+      }
+
+      const safeTariff = safeHttpUrl(g.tariffUrl);
+      if (g.tariffState === "none") {
+        const fallback = safeTariff
+          ? ` — <a class="pop-link" href="${escapeHtml(safeTariff)}" target="_blank" rel="noopener">site exploitant</a>`
+          : "";
+        return `<div class="tariff-box"><div class="tariff-header">Tarieven</div><div class="tariff-note">Niet gepubliceerd in RDW${fallback}</div></div>`;
+      }
+
+      return "";
     }
 
     function buildPopup(g) {
@@ -513,32 +970,31 @@
         const t = formatUpdated(g.lastUpdated);
         liveNote = t ? `Live meting (${t})` : "Live meting actief";
       } else if (g.dynamicStatus === "restricted") {
-        liveNote = "Geen openbare live data (beheerder deelt dit niet publiek, HTTP 401)";
+        liveNote = "Geen openbare live data (HTTP 401)";
       } else if (g.dynamicStatus === "unavailable") {
         liveNote = "Geen live teller gepubliceerd (HTTP 404)";
       } else if (g.dynamicStatus === "loading") {
         liveNote = "Live data ophalen...";
       } else if (g.dynamicStatus === "error") {
-        liveNote = `Live data tijdelijk niet bereikbaar (${escapeHtml(g.loadError || "fout")})`;
+        liveNote = `Live data tijdelijk onbereikbaar (${escapeHtml(g.loadError || "fout")})`;
       } else if (g.dynamicUrl) {
         liveNote = "Tik op marker om live status op te halen";
       } else {
         liveNote = "Alleen statische gegevens beschikbaar";
       }
 
-      const safeTariff = safeHttpUrl(g.tariffUrl);
       const extraLines = [];
       if (g.address) extraLines.push(`<div class="pop-line">${escapeHtml(g.address)}</div>`);
       if (g.maxHeight) extraLines.push(`<div class="pop-muted">Max. doorrijhoogte: ${escapeHtml(g.maxHeight)} m</div>`);
-      if (g.tariffSummary) extraLines.push(`<div class="pop-muted">Tarief: ${escapeHtml(g.tariffSummary)}</div>`);
-      if (safeTariff) extraLines.push(`<div class="pop-muted"><a class="pop-link" href="${escapeHtml(safeTariff)}" target="_blank" rel="noopener">Bekijk tarieven</a></div>`);
+      if (g.uuid) extraLines.push(`<div class="pop-muted" style="font-size:10px;opacity:0.65;">UUID: ${escapeHtml(g.uuid)}</div>`);
 
       return `
-        <div style="min-width:210px;max-width:260px">
+        <div style="min-width:225px;max-width:275px">
           <div class="pop-title">${escapeHtml(g.name)}</div>
           ${statusLine ? `<div class="pop-line">${statusLine}</div>` : ""}
           <div class="pop-muted">${liveNote}</div>
           ${extraLines.join("")}
+          ${renderTariffSection(g)}
           <span class="badge" style="background:${color};color:#0f172a;">Bron: ${escapeHtml(g.source)}</span>
         </div>
       `;
@@ -566,6 +1022,10 @@
 
       const existing = findGarageMatch(input.lat, input.lon);
       if (existing) {
+        if (existing.areaManagerId === null && input.areaManagerId !== undefined && input.areaManagerId !== null) {
+          existing.areaManagerId = input.areaManagerId;
+        }
+        if (!existing.areaId && input.areaId) existing.areaId = input.areaId;
         if (!existing.areaKey && input.areaKey) existing.areaKey = input.areaKey;
         if (!existing.uuid && input.uuid) existing.uuid = input.uuid;
         if (!existing.dynamicUrl && input.dynamicUrl) existing.dynamicUrl = input.dynamicUrl;
@@ -574,7 +1034,6 @@
         if (!existing.maxHeight && input.maxHeight) existing.maxHeight = input.maxHeight;
         if (!existing.tariffUrl && input.tariffUrl) existing.tariffUrl = input.tariffUrl;
         if (existing.capacity === null && input.capacity !== null) existing.capacity = input.capacity;
-        // Live gemeentedata (zoals Haarlem) heeft voorrang als die er is
         if (input.vacant !== null && input.vacant !== undefined) {
           existing.vacant = input.vacant;
           existing.capacity = input.capacity ?? existing.capacity;
@@ -591,6 +1050,8 @@
         name: input.name || "Parkeergarage",
         lat: input.lat,
         lon: input.lon,
+        areaManagerId: input.areaManagerId ?? null,
+        areaId: input.areaId || null,
         areaKey: input.areaKey || null,
         uuid: input.uuid || null,
         dynamicUrl: input.dynamicUrl || null,
@@ -603,6 +1064,10 @@
         maxHeight: input.maxHeight || null,
         tariffUrl: input.tariffUrl || null,
         tariffSummary: input.tariffSummary || null,
+        tariffBlocks: null,
+        tariffState: null,
+        tariffError: null,
+        freeNote: null,
         lastUpdated: input.lastUpdated || null,
         dynamicStatus: (input.vacant !== null && input.vacant !== undefined) ? "ok" : null,
         dynamicFetchedAt: 0,
@@ -612,10 +1077,11 @@
       };
 
       const marker = L.marker([g.lat, g.lon], { icon: buildIcon(g) });
-      marker.bindPopup(() => buildPopup(g));
+      marker.bindPopup(() => buildPopup(g), { maxWidth: 300 });
       marker.on("click", () => {
         enqueueDynamicFetch(g, true);
         fetchStaticForGarage(g);
+        fetchRdwTariffs(g);
       });
       g.marker = marker;
       allGarages.push(g);
@@ -626,18 +1092,19 @@
     function attachRdwUrls() {
       let linked = 0;
       for (const g of allGarages) {
-        if (g.areaKey && !g.uuid && uuidByAreaKey.has(g.areaKey)) {
-          const info = uuidByAreaKey.get(g.areaKey);
-          g.uuid = info.uuid;
+        if (!g.uuid && g.areaKey && uuidByAreaKey.has(g.areaKey)) {
+          g.uuid = uuidByAreaKey.get(g.areaKey).uuid;
+        }
+        if (!g.uuid) {
+          const nk = normalizeName(g.name);
+          if (nk.length >= 5 && uuidByName.has(nk)) {
+            g.uuid = uuidByName.get(nk).uuid;
+          }
         }
         if (g.uuid) {
           const idx = indexByUuid.get(g.uuid.toLowerCase());
-          if (!g.dynamicUrl) {
-            g.dynamicUrl = idx?.dynamicDataUrl || (URLS.rdwDynamicBase + encodeURIComponent(g.uuid));
-          }
-          if (!g.staticUrl) {
-            g.staticUrl = idx?.staticDataUrl || (URLS.rdwStaticBase + encodeURIComponent(g.uuid));
-          }
+          if (!g.dynamicUrl) g.dynamicUrl = idx?.dynamicDataUrl || (URLS.rdwDynamicBase + encodeURIComponent(g.uuid));
+          if (!g.staticUrl) g.staticUrl = idx?.staticDataUrl || (URLS.rdwStaticBase + encodeURIComponent(g.uuid));
           linked++;
         }
       }
@@ -651,19 +1118,20 @@
         const data = await fetchJsonWithTimeout(g.staticUrl, 8000);
         const cap = toNum(findValueDeep(data, ["parkingCapacity", "capacity"]));
         if (g.capacity === null && cap !== null) g.capacity = cap;
-        const street = findValueDeep(data, ["streetName", "street"]);
-        const city = findValueDeep(data, ["city", "place"]);
-        const house = findValueDeep(data, ["houseNumber", "buildingNumber"]);
-        if (!g.address && (street || city)) {
-          g.address = [street, house, city].filter(Boolean).join(" ");
+
+        if (!g.address) {
+          const addr = findAddressInStatic(data);
+          if (addr && cityMatchesGarageName(addr, g.name)) {
+            g.address = addr;
+          }
         }
-        const desc = findValueDeep(data, ["tariffDescription", "description"]);
-        if (!g.tariffSummary && typeof desc === "string" && desc.length < 120) {
-          g.tariffSummary = desc;
+        if (!g.tariffSummary) {
+          const tariff = findTariffInStatic(data, g.name);
+          if (tariff) g.tariffSummary = tariff;
         }
         refreshMarker(g);
       } catch (e) {
-        // Niet kritisch; geen melding overschrijven
+        // Niet kritisch
       }
     }
 
@@ -741,7 +1209,6 @@
     }
     map.on("moveend", loadVisibleDynamicData);
 
-    // Bron 1: Gemeente Haarlem bezetting_parkeergarages (live!)
     async function loadHaarlem() {
       const geo = await fetchJsonWithTimeout(URLS.haarlem);
       let count = 0;
@@ -767,10 +1234,9 @@
       return count;
     }
 
-    // Bron 2: RDW GEO Parkeer Garages (SODA2, zonder token)
     async function loadRdwGeoGarages() {
       const rows = await fetchJsonWithTimeout(URLS.rdwGeoGarages, 15000);
-      const todayNum = Number(new Date().toISOString().slice(0, 10).replace(/-/g, ""));
+      const todayNum = getTodayYmd();
       let count = 0;
       for (const r of (Array.isArray(rows) ? rows : [])) {
         if (r.enddataarea && /^\d{8}/.test(String(r.enddataarea))) {
@@ -778,11 +1244,13 @@
         }
         const pt = parseSocrataLocation(r.location);
         if (!pt) continue;
-        const areaKey = (r.areamanagerid && r.areaid) ? `${r.areamanagerid}_${r.areaid}` : null;
+        const areaKey = normalizeAreaKey(r.areamanagerid, r.areaid);
         addOrMergeGarage({
           name: r.areadesc || r.areaid || "Parkeergarage",
           lat: pt.lat,
           lon: pt.lon,
+          areaManagerId: r.areamanagerid ?? null,
+          areaId: r.areaid || null,
           areaKey,
           source: "RDW"
         });
@@ -793,17 +1261,16 @@
       return count;
     }
 
-    // Bron 3: RDW PARKEERGEBIED (SODA2 -> koppelt areaKey aan UUID)
     async function loadRdwAreas() {
       const rows = await fetchJsonWithTimeout(URLS.rdwAreas, 18000);
       let count = 0;
       for (const r of (Array.isArray(rows) ? rows : [])) {
-        if (!r.areamanagerid || !r.areaid || !r.uuid) continue;
-        uuidByAreaKey.set(`${r.areamanagerid}_${r.areaid}`, {
-          uuid: String(r.uuid),
-          areaname: r.areaname || null,
-          usageid: r.usageid || null
-        });
+        const key = normalizeAreaKey(r.areamanagerid, r.areaid);
+        if (!key || !r.uuid) continue;
+        const info = { uuid: String(r.uuid), areaname: r.areaname || null, usageid: r.usageid || null };
+        uuidByAreaKey.set(key, info);
+        const nk = normalizeName(r.areaname);
+        if (nk.length >= 4 && !uuidByName.has(nk)) uuidByName.set(nk, info);
         count++;
       }
       const linked = attachRdwUrls();
@@ -811,7 +1278,6 @@
       return count;
     }
 
-    // Bron 4: RDW NPR SPDP v2 Index (verrijkt URL's per UUID)
     async function loadRdwSpdpIndex() {
       const data = await fetchJsonWithTimeout(URLS.rdwSpdpIndex, 20000);
       const list = Array.isArray(data) ? data : (data.ParkingFacilities || []);
@@ -831,7 +1297,6 @@
       return count;
     }
 
-    // Bron 5: Technolution OpenData Parking v1 (extra open feed)
     async function loadTechnolution() {
       const data = await fetchJsonWithTimeout(URLS.technolution, 12000);
       const list = Array.isArray(data) ? data : (data.ParkingFacilities || data.features || []);
@@ -864,7 +1329,6 @@
 
     async function init() {
       setStatus("Bronnen laden (Haarlem, RDW, Technolution)...", "loading");
-
       const tasks = [
         loadHaarlem().catch(e => { diag.haarlem = `FOUT (${e.message})`; }),
         loadRdwGeoGarages().catch(e => { diag.rdwGeo = `FOUT (${e.message})`; }),
@@ -872,14 +1336,12 @@
         loadRdwSpdpIndex().catch(e => { diag.rdwIndex = `FOUT (${e.message})`; }),
         loadTechnolution().catch(e => { diag.technolution = `FOUT (${e.message})`; })
       ];
-
       await Promise.allSettled(tasks);
       attachRdwUrls();
       updateSummaryStatus(true);
       loadVisibleDynamicData();
     }
 
-    // Zoeken via PDOK Locatieserver v3.1 (geen API-key nodig), met Nominatim fallback
     async function searchCity() {
       const q = document.getElementById("searchInput").value.trim();
       if (!q) return;
@@ -897,9 +1359,7 @@
             return;
           }
         }
-      } catch (e) {
-        // Fallback naar Nominatim
-      }
+      } catch (e) {}
 
       try {
         const res = await fetchJsonWithTimeout(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=nl&limit=1&q=${encodeURIComponent(q)}`, 8000);
@@ -908,9 +1368,7 @@
           setStatus(`${res[0].display_name.split(",")[0]} · ingezoomd`);
           return;
         }
-      } catch (e) {
-        // Geen resultaat
-      }
+      } catch (e) {}
       setStatus(`Plaats "${q}" niet gevonden`, "err");
     }
 
