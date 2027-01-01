@@ -54,7 +54,7 @@
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
     .garage-pin {
-      width: 30px; height: 30px; border-radius: 50%;
+      width: 32px; height: 32px; border-radius: 50%;
       display: flex; align-items: center; justify-content: center;
       font-weight: 800; font-size: 12px; color: #fff;
       border: 2.5px solid #fff; box-shadow: 0 4px 10px rgba(0,0,0,0.4);
@@ -118,8 +118,7 @@
       statusDot.classList.toggle("loading", isLoading);
     }
 
-    // Voorkomt dubbele garages (op basis van afgeronde coördinaten + naam)
-    function isDuplicate(lat, lon, name) {
+    function isDuplicate(lat, lon) {
       const key = `${Number(lat).toFixed(4)}_${Number(lon).toFixed(4)}`;
       if (seenKeys.has(key)) return true;
       seenKeys.add(key);
@@ -145,13 +144,40 @@
       });
     }
 
+    // Zoekt diep in elk JSON-object naar een specifieke sleutelnaam
+    function findValueDeep(obj, keys) {
+      if (!obj || typeof obj !== "object") return null;
+      for (const k of keys) {
+        if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") {
+          const num = Number(obj[k]);
+          if (!Number.isNaN(num)) return num;
+        }
+      }
+      for (const key of Object.keys(obj)) {
+        const res = findValueDeep(obj[key], keys);
+        if (res !== null) return res;
+      }
+      return null;
+    }
+
     function buildPopup(g) {
       const color = getPinColor(g.vacant, g.capacity);
-      const statusHtml = (g.vacant != null && g.capacity)
-        ? `<strong>${g.vacant}</strong> / ${g.capacity} plekken vrij`
-        : (g.dynamicUrl ? "Live data ophalen..." : "Geen live teller beschikbaar");
+      let statusHtml = "";
+
+      if (g.vacant != null) {
+        statusHtml = g.capacity
+          ? `<strong>${g.vacant}</strong> / ${g.capacity} plekken vrij`
+          : `<strong>${g.vacant}</strong> plekken vrij`;
+      } else if (g.loadError) {
+        statusHtml = `<span style="color:#f59e0b">Fout bij ophalen live data: ${g.loadError}</span>`;
+      } else if (g.dynamicUrl) {
+        statusHtml = "Live data ophalen...";
+      } else {
+        statusHtml = "Geen live teller in RDW-index";
+      }
+
       return `
-        <div style="min-width:190px">
+        <div style="min-width:200px">
           <div style="font-weight:700;font-size:15px;margin-bottom:4px;">${g.name}</div>
           <div style="color:#cbd5e1;font-size:13px;">${statusHtml}</div>
           <span class="badge" style="background:${color};color:#0f172a;">Bron: ${g.source}</span>
@@ -162,23 +188,30 @@
     async function fetchDynamicForGarage(g) {
       if (!g.dynamicUrl || g.dynamicLoaded) return;
       g.dynamicLoaded = true;
+      g.loadError = null;
       try {
         const res = await fetch(g.dynamicUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const dyn = await res.json();
-        const status = dyn?.parkingFacilityDynamicInformation?.facilityActualStatus;
-        if (status?.vacantSpaces != null) {
-          g.vacant = status.vacantSpaces;
-          g.capacity = status.parkingCapacity || g.capacity;
+
+        const vacant = findValueDeep(dyn, ["vacantSpaces", "vrije_plaatsen", "vrij", "availableSpaces"]);
+        const cap = findValueDeep(dyn, ["parkingCapacity", "capaciteit", "totaal", "capacity"]);
+
+        if (vacant !== null) {
+          g.vacant = vacant;
+          g.capacity = cap !== null ? cap : g.capacity;
           g.marker.setIcon(buildIcon(g.vacant, g.capacity));
-          g.marker.setPopupContent(buildPopup(g));
+        } else {
+          g.loadError = "Geen vrij-aantal gevonden in JSON";
         }
       } catch (e) {
-        g.dynamicLoaded = false;
+        g.loadError = e.message || "Verbindingsfout";
       }
+      g.marker.setPopupContent(buildPopup(g));
     }
 
     function addGarage(g) {
-      if (!g.lat || !g.lon || isDuplicate(g.lat, g.lon, g.name)) return false;
+      if (!g.lat || !g.lon || isDuplicate(g.lat, g.lon)) return false;
       const marker = L.marker([g.lat, g.lon], { icon: buildIcon(g.vacant, g.capacity) });
       marker.bindPopup(buildPopup(g));
       marker.on("click", () => fetchDynamicForGarage(g));
@@ -199,7 +232,6 @@
     }
     map.on("moveend", loadVisibleDynamicData);
 
-    // Extraheer coördinaten uit alle mogelijke RDW SPDP-velden
     function extractRdwCoords(f) {
       const candidates = [
         f.locationForDisplay,
