@@ -6,7 +6,6 @@
   <meta name="theme-color" content="#0F172A" />
   <title>ParkeerNL – Live Bezetting</title>
 
-  <!-- Leaflet & MarkerCluster -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
@@ -26,95 +25,43 @@
     body, html { height: 100%; width: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
     #map { height: 100vh; width: 100vw; z-index: 1; }
 
-    /* Zwevende zoekbalk */
     .top-bar {
-      position: fixed;
-      top: 14px;
-      left: 14px;
-      right: 14px;
-      z-index: 1000;
-      display: flex;
-      gap: 8px;
-      max-width: 540px;
-      margin: 0 auto;
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 1000;
+      display: flex; gap: 8px; max-width: 540px; margin: 0 auto;
     }
     .search-box {
-      flex: 1;
-      background: var(--surface);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(255,255,255,0.12);
-      border-radius: 16px;
-      padding: 12px 16px;
-      color: var(--text);
-      font-size: 15px;
-      outline: none;
+      flex: 1; background: var(--surface); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.12); border-radius: 16px;
+      padding: 12px 16px; color: var(--text); font-size: 15px; outline: none;
       box-shadow: 0 10px 25px rgba(0,0,0,0.35);
     }
     .search-box::placeholder { color: var(--muted); }
     .btn {
-      background: var(--accent);
-      color: #0f172a;
-      border: none;
-      border-radius: 16px;
-      padding: 0 18px;
-      font-weight: 700;
-      font-size: 14px;
-      cursor: pointer;
-      box-shadow: 0 10px 25px rgba(56,189,248,0.3);
+      background: var(--accent); color: #0f172a; border: none; border-radius: 16px;
+      padding: 0 18px; font-weight: 700; font-size: 14px; cursor: pointer;
     }
 
-    /* Statuspill onderin */
     .status-bar {
-      position: fixed;
-      bottom: 18px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 1000;
-      background: var(--surface);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(255,255,255,0.12);
-      padding: 8px 16px;
-      border-radius: 999px;
-      font-size: 13px;
-      color: var(--muted);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      white-space: nowrap;
-      box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 1000;
+      background: var(--surface); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.12); padding: 8px 16px; border-radius: 999px;
+      font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px;
+      white-space: nowrap; box-shadow: 0 8px 20px rgba(0,0,0,0.4); max-width: 92vw;
+      overflow: hidden; text-overflow: ellipsis;
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
     .dot.loading { background: var(--orange); animation: pulse 1s infinite; }
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
-    /* Markers & Popups */
     .garage-pin {
-      width: 30px;
-      height: 30px;
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      font-size: 13px;
-      color: #fff;
-      border: 2.5px solid #fff;
-      box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+      width: 30px; height: 30px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 12px; color: #fff;
+      border: 2.5px solid #fff; box-shadow: 0 4px 10px rgba(0,0,0,0.4);
     }
-    .leaflet-popup-content-wrapper {
-      background: #1e293b;
-      color: #f8fafc;
-      border-radius: 14px;
-    }
+    .leaflet-popup-content-wrapper { background: #1e293b; color: #f8fafc; border-radius: 14px; }
     .leaflet-popup-tip { background: #1e293b; }
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 8px;
-      font-size: 11px;
-      font-weight: 700;
-      margin-top: 6px;
-    }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 700; margin-top: 6px; }
   </style>
 </head>
 <body>
@@ -128,7 +75,7 @@
 
   <div class="status-bar">
     <span id="statusDot" class="dot loading"></span>
-    <span id="statusText">RDW Open Data laden...</span>
+    <span id="statusText">Parkeerdata laden...</span>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -136,13 +83,18 @@
 
   <script>
     const RDW_INDEX_URL = "https://npropendata.rdw.nl/parkingdata/v2/";
-    const HAARLEM_BACKUP_URL = "https://data.haarlem.nl/geoserver/ogc/features/v1/collections/gemeentehaarlem%3Abezetting_parkeergarages/items?f=application%2Fjson&limit=50";
 
-    // Initialiseer kaart op Nederland (zonder API-key via Esri Dark Gray Canvas)
-    const map = L.map("map", { zoomControl: false }).setView([52.1326, 5.2913], 8);
+    // Extra gemeentelijke / open GeoJSON-feeds (automatisch gecombineerd met RDW + deduplicatie)
+    const EXTRA_FEEDS = [
+      {
+        source: "Gemeente Haarlem",
+        url: "https://data.haarlem.nl/geoserver/ogc/features/v1/collections/gemeentehaarlem%3Aparkeergarages/items?f=application%2Fjson&limit=100"
+      }
+    ];
+
+    const map = L.map("map", { zoomControl: false }).setView([52.2129, 5.2793], 8);
     L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
-      attribution: "&copy; Esri",
-      maxZoom: 16
+      attribution: "&copy; Esri", maxZoom: 16
     }).addTo(map);
     L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
       maxZoom: 16
@@ -152,17 +104,26 @@
     const markers = L.markerClusterGroup({
       showCoverageOnHover: false,
       maxClusterRadius: 55,
-      disableClusteringAtZoom: 14
+      disableClusteringAtZoom: 13
     });
     map.addLayer(markers);
 
     const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
-    let allGarages = [];
+    const allGarages = [];
+    const seenKeys = new Set();
 
     function setStatus(text, isLoading = false) {
       statusText.textContent = text;
       statusDot.classList.toggle("loading", isLoading);
+    }
+
+    // Voorkomt dubbele garages (op basis van afgeronde coördinaten + naam)
+    function isDuplicate(lat, lon, name) {
+      const key = `${Number(lat).toFixed(4)}_${Number(lon).toFixed(4)}`;
+      if (seenKeys.has(key)) return true;
+      seenKeys.add(key);
+      return false;
     }
 
     function getPinColor(vacant, capacity) {
@@ -173,108 +134,140 @@
       return "#ef4444";
     }
 
-    function addGarageMarker(g) {
-      const color = getPinColor(g.vacant, g.capacity);
-      const icon = L.divIcon({
+    function buildIcon(vacant, capacity) {
+      const color = getPinColor(vacant, capacity);
+      const label = vacant != null ? (vacant > 999 ? "P" : vacant) : "P";
+      return L.divIcon({
         className: "",
-        html: `<div class="garage-pin" style="background:${color}">P</div>`,
-        iconSize: [30, 30],
-        iconAnchor: [15, 15]
+        html: `<div class="garage-pin" style="background:${color};font-size:${String(label).length > 2 ? 10 : 12}px">${label}</div>`,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
       });
+    }
 
-      const availabilityText = (g.vacant != null && g.capacity)
+    function buildPopup(g) {
+      const color = getPinColor(g.vacant, g.capacity);
+      const statusHtml = (g.vacant != null && g.capacity)
         ? `<strong>${g.vacant}</strong> / ${g.capacity} plekken vrij`
-        : "Klik voor live status";
-
-      const marker = L.marker([g.lat, g.lon], { icon });
-      marker.bindPopup(`
+        : (g.dynamicUrl ? "Live data ophalen..." : "Geen live teller beschikbaar");
+      return `
         <div style="min-width:190px">
           <div style="font-weight:700;font-size:15px;margin-bottom:4px;">${g.name}</div>
-          <div style="color:#cbd5e1;font-size:13px;">${availabilityText}</div>
+          <div style="color:#cbd5e1;font-size:13px;">${statusHtml}</div>
           <span class="badge" style="background:${color};color:#0f172a;">Bron: ${g.source}</span>
         </div>
-      `);
+      `;
+    }
 
-      if (g.dynamicUrl) {
-        marker.on("click", async () => {
-          try {
-            const res = await fetch(g.dynamicUrl);
-            const dyn = await res.json();
-            const status = dyn?.parkingFacilityDynamicInformation?.facilityActualStatus;
-            const vacant = status?.vacantSpaces;
-            const cap = status?.parkingCapacity;
-            if (vacant != null && cap) {
-              g.vacant = vacant;
-              g.capacity = cap;
-              const newColor = getPinColor(vacant, cap);
-              marker.setPopupContent(`
-                <div style="min-width:190px">
-                  <div style="font-weight:700;font-size:15px;margin-bottom:4px;">${g.name}</div>
-                  <div style="color:#cbd5e1;font-size:13px;"><strong>${vacant}</strong> / ${cap} plekken vrij</div>
-                  <span class="badge" style="background:${newColor};color:#0f172a;">Live (RDW)</span>
-                </div>
-              `);
-            }
-          } catch (err) {
-            console.warn("Kon dynamische data niet laden:", err);
-          }
-        });
+    async function fetchDynamicForGarage(g) {
+      if (!g.dynamicUrl || g.dynamicLoaded) return;
+      g.dynamicLoaded = true;
+      try {
+        const res = await fetch(g.dynamicUrl);
+        const dyn = await res.json();
+        const status = dyn?.parkingFacilityDynamicInformation?.facilityActualStatus;
+        if (status?.vacantSpaces != null) {
+          g.vacant = status.vacantSpaces;
+          g.capacity = status.parkingCapacity || g.capacity;
+          g.marker.setIcon(buildIcon(g.vacant, g.capacity));
+          g.marker.setPopupContent(buildPopup(g));
+        }
+      } catch (e) {
+        g.dynamicLoaded = false;
       }
+    }
 
+    function addGarage(g) {
+      if (!g.lat || !g.lon || isDuplicate(g.lat, g.lon, g.name)) return false;
+      const marker = L.marker([g.lat, g.lon], { icon: buildIcon(g.vacant, g.capacity) });
+      marker.bindPopup(buildPopup(g));
+      marker.on("click", () => fetchDynamicForGarage(g));
+      g.marker = marker;
+      allGarages.push(g);
       markers.addLayer(marker);
+      return true;
+    }
+
+    // Haal live status automatisch op voor zichtbare garages zodra je inzoomt
+    async function loadVisibleDynamicData() {
+      if (map.getZoom() < 13) return;
+      const bounds = map.getBounds();
+      const visible = allGarages.filter(g => g.dynamicUrl && !g.dynamicLoaded && bounds.contains([g.lat, g.lon]));
+      for (const g of visible.slice(0, 20)) {
+        fetchDynamicForGarage(g);
+      }
+    }
+    map.on("moveend", loadVisibleDynamicData);
+
+    // Extraheer coördinaten uit alle mogelijke RDW SPDP-velden
+    function extractRdwCoords(f) {
+      const candidates = [
+        f.locationForDisplay,
+        f.accessPoints?.[0]?.accessPointLocation,
+        f.location,
+        f.parkingFacilityStaticInformation?.locationForDisplay
+      ];
+      for (const c of candidates) {
+        if (c && c.latitude != null && c.longitude != null) {
+          return { lat: Number(c.latitude), lon: Number(c.longitude) };
+        }
+      }
+      return null;
     }
 
     async function loadRDW() {
       const res = await fetch(RDW_INDEX_URL);
       const data = await res.json();
-      const facilities = data.ParkingFacilities || [];
+      const list = data.ParkingFacilities || [];
+      let count = 0;
 
-      facilities.forEach(f => {
-        const loc = f.locationForDisplay;
-        if (!loc || !loc.latitude || !loc.longitude) return;
-        allGarages.push({
+      list.forEach(f => {
+        const coords = extractRdwCoords(f);
+        if (!coords) return;
+        const added = addGarage({
           name: f.name || "Parkeergarage",
-          lat: loc.latitude,
-          lon: loc.longitude,
+          lat: coords.lat,
+          lon: coords.lon,
           dynamicUrl: f.dynamicDataUrl || null,
           source: "RDW"
         });
+        if (added) count++;
       });
+      return count;
     }
 
-    async function loadHaarlemBackup() {
-      const res = await fetch(HAARLEM_BACKUP_URL);
+    async function loadGeoJsonFeed(feed) {
+      const res = await fetch(feed.url);
       const geo = await res.json();
+      let count = 0;
+
       (geo.features || []).forEach(feat => {
         const p = feat.properties || {};
         const coords = feat.geometry?.coordinates;
-        if (!coords) return;
-        allGarages.push({
-          name: p.naam || p.name || "Garage Haarlem",
-          lat: coords[1],
-          lon: coords[0],
-          vacant: p.vrij ?? null,
-          capacity: p.capaciteit ?? null,
-          source: "Gemeente Haarlem"
+        if (!coords || coords.length < 2) return;
+        const added = addGarage({
+          name: p.naam || p.name || p.garagenaam || p.title || feed.source,
+          lat: Number(coords[1]),
+          lon: Number(coords[0]),
+          vacant: p.vrij ?? p.vrije_plaatsen ?? p.vacant ?? null,
+          capacity: p.capaciteit ?? p.totaal ?? p.capacity ?? null,
+          source: feed.source
         });
+        if (added) count++;
       });
+      return count;
     }
 
     async function init() {
-      try {
-        await loadRDW();
-        allGarages.forEach(addGarageMarker);
-        setStatus(`${allGarages.length} garages geladen (RDW)`);
-      } catch (e) {
-        setStatus("RDW onbereikbaar, back-up laden...", true);
-        try {
-          await loadHaarlemBackup();
-          allGarages.forEach(addGarageMarker);
-          setStatus(`${allGarages.length} garages geladen (Gemeente back-up)`);
-        } catch (err) {
-          setStatus("Geen API bereikbaar");
-        }
-      }
+      setStatus("Alle parkeerfeeds laden...", true);
+      const [rdwRes, ...extraRes] = await Promise.allSettled([
+        loadRDW(),
+        ...EXTRA_FEEDS.map(loadGeoJsonFeed)
+      ]);
+      const rdwCount = rdwRes.status === "fulfilled" ? rdwRes.value : 0;
+      const extraCount = extraRes.reduce((sum, r) => sum + (r.status === "fulfilled" ? r.value : 0), 0);
+      setStatus(`${allGarages.length} garages (RDW: ${rdwCount}, Gemeenten: ${extraCount})`);
+      loadVisibleDynamicData();
     }
 
     async function searchCity() {
